@@ -1,0 +1,4 @@
+mediapipe==1.4.0
+opencv-contrib-python==5.1.0.95
+cv2-enumerate-cameras==1.4.0
+numpy==2.5.5

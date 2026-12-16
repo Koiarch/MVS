@@ -1,0 +1,13 @@
+/.check/
+/.vs/
+/Releases/
+/NativeTracker/runtime/
+/NativeTracker/models/
+**/bin/
+**/obj/
+**/__pycache__/
+*.zip
+*.pfx
+*.p12
+*.key
+.env

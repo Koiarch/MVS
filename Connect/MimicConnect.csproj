@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);MIMIC_CONNECT_HOST</DefineConstants>
+    <NuGetAudit>false</NuGetAudit>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DefaultItemExcludes>$(DefaultItemExcludes);NativeTracker/**;Preview/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MimicInstaller)' == 'true'">
+    <DefineConstants>$(DefineConstants);MIMIC_INSTALLER</DefineConstants>
+    <Product>Mimic Connect</Product>
+    <Company>Koiarch</Company>
+    <ApplicationIcon Condition="'$(MimicIcon)' != ''">$(MimicIcon)</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MimicInstaller)' == 'true'">
+    <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="../Code/NativeCaptureWorker.cs" Link="Worker.cs" />
+  </ItemGroup>
+</Project>

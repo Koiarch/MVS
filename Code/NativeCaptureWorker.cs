@@ -27,6 +27,9 @@ internal sealed class Worker
             StandardOutputEncoding = Encoding.UTF8,
             Arguments = "-E -s -B -X utf8 -u worker.py --await-start " + (camera ? "--capture" : "--test-avatar")
         };
+#if MIMIC_CONNECT_HOST
+        if (camera) start.Arguments += " --remember-calibration";
+#endif
     }
 
     public static bool TryFind(bool camera, out Worker worker)

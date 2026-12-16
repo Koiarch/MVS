@@ -1,7 +1,13 @@
 # Local, offline release build. No camera, microphone or Connect UI is opened.
 [CmdletBinding()]
-param([switch] $Replace)
+param(
+    [switch] $Replace,
+    [ValidatePattern('\A(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}\z')][string] $Version = '1.1.0'
+)
 $ErrorActionPreference = 'Stop'
+if ($Version -eq '0.0.0' -or ($Version.Split('.') | Where-Object { [int]$_ -gt 65534 })) {
+    throw 'Use a nonzero stable version with three components from 0 to 65534.'
+}
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'Connect\MimicConnect.csproj'
 $archive = Join-Path $root 'Mimic-Connect-win-x64.zip'
@@ -70,7 +76,7 @@ for framework in ('Microsoft.NETCore.App', 'Microsoft.AspNetCore.App', 'Microsof
     & $dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --nologo `
         --artifacts-path "$work\artifacts" --output $publish -p:EnableRuntimePackDownload=false `
         -p:CustomAfterMicrosoftCommonTargets="$work\offline.targets" -p:RestoreSources="$work" `
-        -p:NuGetAudit=false -p:DebugType=None -p:DebugSymbols=false -p:PublishReadyToRun=false
+        "-p:Version=$Version" -p:NuGetAudit=false -p:DebugType=None -p:DebugSymbols=false -p:PublishReadyToRun=false
     if ($LASTEXITCODE) { throw 'Offline publish failed. Check the .NET 11 Windows SDK, desktop and ASP.NET runtimes.' }
 
     @'
@@ -226,6 +232,8 @@ with (work / 'worker-check.log').open('w') as log, subprocess.Popen(
 '@ | & $python -I -S -B - $root $work $dotroot
     if ($LASTEXITCODE) { throw 'Portable archive verification failed.' }
     $complete = Join-Path $work 'Mimic-Connect-win-x64.zip'
+    & $python -I -S -B "$PSScriptRoot\CheckConnectRelease.py" --portable $complete --version $Version
+    if ($LASTEXITCODE) { throw 'Portable version or content validation failed.' }
     if ($Replace -and (Test-Path -LiteralPath $archive)) {
         [IO.File]::Replace($complete, $archive, (Join-Path $work 'previous.zip'))
     } else {

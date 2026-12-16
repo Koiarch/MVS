@@ -37,6 +37,12 @@ internal sealed class Session(WebSocket socket, bool testOnly, Action<Session> d
             var handshake = Read();
             receiving = handshake;
             string? request = await handshake.WaitAsync(TimeSpan.FromSeconds(5), stop.Token);
+            // Discovery never starts a worker, displays a prompt or grants permission.
+            if (request == "mimic/1 status")
+            {
+                End("ready");
+                return;
+            }
             camera = !testOnly && request == "mimic/1 camera";
             if (!camera && request != "mimic/1 test")
             {
@@ -152,7 +158,8 @@ internal sealed class Session(WebSocket socket, bool testOnly, Action<Session> d
     {
         try
         {
-            if (socket.State == WebSocketState.Open) await SendText("error:" + code);
+            if (socket.State == WebSocketState.Open)
+                await SendText(code == "ready" ? "mimic/1 ready" : "error:" + code);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
             await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, code, timeout.Token);
             // Drain an in-flight handshake on busy reconnects. Closing a TCP

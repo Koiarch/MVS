@@ -210,9 +210,27 @@ def wait_for(link, *wanted, private=False):
         missing.discard(event)
 
 
+def presence(expected):
+    with socket.create_connection(ADDRESS, timeout=4) as sock:
+        link = Link(sock)
+        check(link.upgrade() == 101, "Status upgrade failed")
+        link.send("mimic/1 status")
+        deadline = monotonic() + 4
+        reply = link.message(deadline)
+        check(reply == expected, f"Unexpected discovery response {reply!r}"[:100])
+        try:
+            link.message(deadline)
+        except Closed:
+            return
+        raise AssertionError("Discovery returned more than one message")
+
+
 def main():
     refuse_origin()
+    presence("mimic/1 ready")
     with session() as link:
+        presence("error:busy")
+        print("Passed camera-free discovery and active session protection.")
         link.send("401\n614\n621\n623\n625\n627\n610")
         wait_for(link, "native:live", "arms", "hands", "calibrated", "speech", "preview", "devices")
         print("Passed live avatar, motion, speech, hand joints, stats, devices and RGBA preview.")

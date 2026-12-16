@@ -2,7 +2,9 @@
 import argparse
 import base64
 from collections import deque
+from hashlib import sha256
 import json
+from math import isfinite
 import os
 from pathlib import Path
 from queue import SimpleQueue
@@ -50,6 +52,7 @@ def arguments(argv):
     source.add_argument('--capture', action='store_true')
     source.add_argument('--test-avatar', action='store_true')
     parser.add_argument('--await-start', action='store_true')
+    parser.add_argument('--remember-calibration', action='store_true')
     return parser.parse_args(argv)
 
 
@@ -71,10 +74,54 @@ def device_key(camera):
     return ('name', camera.name, camera.vid, camera.pid, camera.index)
 
 
+class CameraProfile:
+    """Per-user neutral values outside Velopack's replaceable app directory."""
+    def __init__(self, directory):
+        self.path = directory / 'calibration-v1.json'
+        self.centers = {}
+        self.preferred = None
+        try:
+            if self.path.stat().st_size > 65536:
+                return
+            data = json.loads(self.path.read_text(encoding='utf-8'))
+            for key, values in data['centers'].items():
+                if (len(key) == 64 and all(c in '0123456789abcdef' for c in key)
+                        and isinstance(values, list) and len(values) == 20
+                        and all(type(v) in (int, float) and isfinite(v) and abs(v) <= 1000 for v in values)):
+                    self.centers[key] = values
+            if data.get('selected') in self.centers:
+                self.preferred = data['selected']
+        except (OSError, ValueError, TypeError, OverflowError, KeyError, AttributeError, RecursionError):
+            pass  # A new or damaged profile must never stop tracking.
+
+    @staticmethod
+    def fingerprint(key):
+        return sha256(json.dumps(key, separators=(',', ':')).encode()).hexdigest()
+
+    def save(self, key, center):
+        if not key or center is None or len(center) != 20:
+            return
+        token = self.fingerprint(key)
+        self.centers.pop(token, None)
+        self.centers[token] = [round(float(x), 6) for x in center]
+        self.preferred = token
+        while len(self.centers) > 16:
+            del self.centers[next(iter(self.centers))]
+        temp = self.path.with_suffix(f'.{os.getpid()}.tmp')
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp.write_text(json.dumps({'selected': token, 'centers': self.centers},
+                                       allow_nan=False), encoding='utf-8')
+            temp.replace(self.path)
+        except (OSError, ValueError):
+            pass  # Keep this session usable even on read-only profiles.
+
+
 class Camera:
     """Retry a missing/busy source without changing the selected device."""
-    def __init__(self, scan, open_device):
+    def __init__(self, scan, open_device, preferred=None):
         self.scan, self.open_device = scan, open_device
+        self.preferred = preferred
         self.cap = self.selected = None
         self.devices = []
         self.scan_at = self.retry_at = self.epoch = 0
@@ -108,7 +155,11 @@ class Camera:
                 if self.cap is None:
                     self.devices = []
             if self.selected is None and self.devices:
-                self.selected = device_key(self.devices[0])
+                if self.preferred:
+                    self.selected = next((device_key(d) for d in self.devices
+                                          if CameraProfile.fingerprint(device_key(d)) == self.preferred), None)
+                else:
+                    self.selected = device_key(self.devices[0])
         if self.cap is None and now < self.retry_at:
             return None
         try:
@@ -250,9 +301,13 @@ def test_frame(name):
 
 def main(options):
     cv2.setNumThreads(1)
-    camera = None
+    camera = profile = None
+    save_center = False
     if options.capture:
-        camera = Camera(lambda: enumerate_cameras(cv2.CAP_DSHOW), cv2.VideoCapture)
+        if options.remember_calibration and os.environ.get('LOCALAPPDATA'):
+            profile = CameraProfile(Path(os.environ['LOCALAPPDATA']) / 'Koiarch' / 'MimicConnect')
+        camera = Camera(lambda: enumerate_cameras(cv2.CAP_DSHOW), cv2.VideoCapture,
+                        profile.preferred if profile else None)
     elif options.test_avatar:
         still, speech = test_frame('Studio.png'), test_frame('Speech.png')
     else:
@@ -280,6 +335,7 @@ def main(options):
                     announce_at = 0
                 elif code == 611:
                     detector.reset()
+                    save_center = True
                     announce_at = stats_at = 0
                 elif 612 <= code <= 614:
                     if mode == 2 and code != 614:
@@ -309,6 +365,10 @@ def main(options):
                 if epoch != camera.epoch:
                     epoch = camera.epoch
                     detector.reset()
+                    if profile and camera.selected:
+                        token = profile.fingerprint(camera.selected)
+                        detector.calibration.center = profile.centers.get(token)
+                        save_center = detector.calibration.center is None or profile.preferred != token
                     announce_at = stats_at = 0
             else:
                 frame = speech if detector.calibration.center and int(start*2) % 2 else still
@@ -323,6 +383,9 @@ def main(options):
                         packet([0]*54, 'hands:')
             else:
                 state = detector.process(frame, mode, mirror, width, body_fps)
+                if profile and save_center and detector.calibration.center is not None:
+                    profile.save(camera.selected, detector.calibration.center)
+                    save_center = False
                 if preview and start >= preview_at:
                     preview_at = start + 1/preview_fps
                     rgba = detector.preview(frame, mirror, face_overlay, body_overlay)

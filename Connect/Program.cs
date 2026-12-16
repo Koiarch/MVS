@@ -14,11 +14,38 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-#if MIMIC_INSTALLER
-        Velopack.VelopackApp.Build().Run();
-#endif
         bool testOnly = args is ["--test-only"];
+#if MIMIC_INSTALLER
+        // Let the installer's short-lived lifecycle hooks run even when the
+        // tracker is open. They must never trigger a second startup update.
+        if (!testOnly && args.Length != 0)
+        {
+            Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
+            return 2;
+        }
+        // Check before Velopack scans staged packages. A second invocation
+        // should reopen the existing tray window, never replace a live host.
+        using var activate = new EventWaitHandle(false, EventResetMode.AutoReset,
+            @"Local\Koiarch.MimicConnect.Activate", out bool firstInstance);
+        if (!firstInstance)
+        {
+            if (!testOnly) activate.Set();
+            return testOnly ? 1 : 0;
+        }
+        if (!testOnly)
+        {
+            try { Velopack.VelopackApp.Build().Run(); }
+            catch (Exception error) when (error is IOException or InvalidDataException or
+                UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                // For example, a missing Update.exe with a cached release should
+                // leave the current build usable. Never retry apply mid-session.
+                ConnectUpdates.StartupFailed = true;
+            }
+        }
+#else
         if (!testOnly && args.Length != 0) return 2;
+#endif
         if (!testOnly) ApplicationConfiguration.Initialize();
         var server = new ConnectServer(testOnly);
         var app = server.Build();
@@ -36,6 +63,9 @@ internal static class Program
                 // Create the window handle before accepting any requests.
                 _ = window.Handle;
                 Task.Run(() => app.StartAsync()).GetAwaiter().GetResult();
+#if MIMIC_INSTALLER
+                window.ListenForActivation(activate);
+#endif
                 Application.Run(window);
             }
             return 0;

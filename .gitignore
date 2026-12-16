@@ -11,3 +11,8 @@
 *.p12
 *.key
 .env
+.env.*
+*.user
+*.suo
+*.snk
+*.pem
